@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getActiveSession } from '@/lib/auth';
-import { projectSchema, milestoneSchema, planItemSchema, fieldErrors, formObject, uuid, oneOf } from '@/lib/schemas';
+import { projectSchema, milestoneSchema, planItemSchema, projectPaymentSchema, req, fieldErrors, formObject, uuid, oneOf } from '@/lib/schemas';
 import { MILESTONE_STATUSES } from '@/lib/constants';
 import { dbError, denied, fail, success, type ActionResult } from '@/lib/result';
 
@@ -58,4 +58,25 @@ export async function addPlanItem(_p: ActionResult | null, fd: FormData): Promis
   const { error } = await s.supabase.from('payment_plan_items').insert({ ...rest, amount_minor: amount });
   if (error) return dbError(error);
   revalidatePath(`/projects/${v.data.project_id}`); return success('Payment schedule updated.');
+}
+
+/** Record money received from the client against the project. No invoice needed; can be done any number of times. */
+export async function recordProjectPayment(_p: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  const s = await getActiveSession('manager'); if (!s) return denied();
+  const v = projectPaymentSchema.safeParse(formObject(fd)); if (!v.success) return fail('Please fix the highlighted fields.', fieldErrors(v.error));
+  const { data: pr } = await s.supabase.from('projects').select('currency').eq('id', v.data.project_id).maybeSingle(); if (!pr) return fail('Project not found.');
+  const { error } = await s.supabase.from('payments').insert({
+    project_id: v.data.project_id, invoice_id: null, amount_minor: v.data.amount, currency: pr.currency, method: v.data.method, reference: v.data.reference,
+    paid_at: `${v.data.paid_on}T12:00:00+05:45`, received_by: v.data.received_by, notes: v.data.notes });
+  if (error) return dbError(error); // the database rejects amounts above the remaining balance
+  revalidatePath(`/projects/${v.data.project_id}`); revalidatePath('/projects'); revalidatePath('/customers', 'layout'); revalidatePath('/');
+  return success('Payment recorded.');
+}
+export async function voidProjectPayment(_p: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  const s = await getActiveSession('manager'); if (!s) return denied();
+  const v = z.object({ id: uuid, project_id: uuid, reason: req(200) }).safeParse(formObject(fd)); if (!v.success) return fail('A reason is required.', fieldErrors(v.error));
+  const { error } = await s.supabase.from('payments').update({ voided_at: new Date().toISOString(), void_reason: v.data.reason }).eq('id', v.data.id);
+  if (error) return dbError(error);
+  revalidatePath(`/projects/${v.data.project_id}`); revalidatePath('/projects'); revalidatePath('/customers', 'layout'); revalidatePath('/');
+  return success('Payment voided.');
 }

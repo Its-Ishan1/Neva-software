@@ -33,7 +33,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   return (
     <>
       <PageHeader title={c.name} sub={<span className="flex flex-wrap items-center gap-2"><StatusBadge value={c.lead_status} />{m && <PayBadge paid={paid} agreed={agreed} />} {label(BUSINESS_TYPES, c.business_type)}{c.contact_name ? ` · ${c.contact_name}` : ''}{c.phone ? ` · ${c.phone}` : ''}</span>}
-        actions={m && <><Link href={`/customers/${c.id}/edit`} className="btn-ghost">Edit</Link><form action={setCustomerArchived}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="archive" value={c.archived_at ? '0' : '1'} />
+        actions={m && <>{list.filter((p) => p.status !== 'cancelled').length === 1 && <Link className="btn-primary" href={`/projects/${list.filter((p) => p.status !== 'cancelled')[0].id}#payments`}>Record payment</Link>}<Link href={`/customers/${c.id}/edit`} className="btn-ghost">Edit</Link><form action={setCustomerArchived}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="archive" value={c.archived_at ? '0' : '1'} />
           <Submit variant="danger" confirm={c.archived_at ? 'Restore this customer?' : 'Delete this customer?\n\nThey move to "Deleted" and you can restore them later. Projects, invoices and payment history are kept.'}>{c.archived_at ? 'Restore' : 'Delete'}</Submit></form></>} />
       {c.archived_at && <Notice>This customer is archived. Records and history are preserved.</Notice>}
       <section aria-label="Customer summary" className={`mb-6 grid gap-4 sm:grid-cols-2 ${m ? 'xl:grid-cols-4' : 'xl:grid-cols-2'}`}>
@@ -51,7 +51,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               return (<li key={p.id} className="py-3 first:pt-0 last:pb-0">
                 <div className="flex items-center justify-between gap-3"><Link className="font-medium text-brand hover:underline" href={`/projects/${p.id}`}>{p.name}</Link><StatusBadge value={p.status} text={label(PROJECT_STATUSES, p.status)} /></div>
                 <div className="mt-2 flex items-center gap-3"><Progress value={v} tone={v === 100 ? 'ok' : 'brand'} label={`${p.name} work done`} /><span className="w-10 text-right text-xs tabular-nums text-mute">{v === null ? '—' : `${Math.round(v)}%`}</span></div>
-                <p className="mt-1 text-xs text-mute">Due {fmtDate(p.due_date)}{m ? ` · paid ${formatMoney(rec.get(p.id) ?? 0, p.currency)} of ${formatMoney(p.contracted_minor, p.currency)}` : ''}</p></li>); })}</ul>}
+                <p className="mt-1 text-xs text-mute">Due {fmtDate(p.due_date)}{m ? ` · paid ${formatMoney(rec.get(p.id) ?? 0, p.currency)} of ${formatMoney(p.contracted_minor, p.currency)}` : ''}{m && p.status !== 'cancelled' && <Link href={`/projects/${p.id}#payments`} className="ml-3 font-medium text-brand hover:underline">Record payment</Link>}</p></li>); })}</ul>}
           </Card>
           <Card title="Customer details" actions={m && <Link className="btn-ghost" href={`/customers/${c.id}/edit`}>Edit</Link>}>
             <dl className="grid gap-3 text-sm sm:grid-cols-2">{[['Contact', c.contact_name], ['Phone', c.phone], ['Email', c.email], ['Address', c.address], ['Lead source', c.lead_source], ['Follow-up', c.follow_up_date ? fmtDate(c.follow_up_date) : null], ['Notes', c.notes]].map(([k, v]) => <div key={k as string}><dt className="text-mute">{k}</dt><dd className="whitespace-pre-wrap">{v ?? '—'}</dd></div>)}</dl></Card>

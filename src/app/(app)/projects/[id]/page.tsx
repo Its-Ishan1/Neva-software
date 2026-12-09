@@ -5,13 +5,13 @@ import { PageHeader, Card, StatusBadge, Empty, Notice, Stat, Badge, Progress, pc
 import { ActionForm, Field, Submit } from '@/components/ActionForm';
 import { Files } from '@/components/Files';
 import { staffOptions } from '@/lib/data';
-import { PROJECT_STATUSES, SERVICES, MILESTONE_STATUSES, PLAN_KINDS, PRIORITIES, label } from '@/lib/constants';
+import { PROJECT_STATUSES, SERVICES, MILESTONE_STATUSES, PLAN_KINDS, PRIORITIES, PAY_METHODS, label } from '@/lib/constants';
 import { formatMoney } from '@/lib/money';
 import { fmtDate, fmtDateTime, todayNP } from '@/lib/dates';
 import { uuid } from '@/lib/schemas';
 import { TaskForm } from '../../tasks/TaskForm';
 import { setTaskStatus } from '../../tasks/actions';
-import { setProjectArchived, addMember, removeMember, addMilestone, setMilestoneStatus, addPlanItem } from '../actions';
+import { setProjectArchived, addMember, removeMember, addMilestone, setMilestoneStatus, addPlanItem, recordProjectPayment, voidProjectPayment } from '../actions';
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params; if (!uuid.safeParse(id).success) notFound();
@@ -36,9 +36,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     const a = owner ? await sb.from('audit_events').select('id,occurred_at,action,table_name,details,actor_id').eq('project_id', id).order('occurred_at', { ascending: false }).limit(15) : { data: [] as any[] };
     audit = a.data ?? [];
   }
+  let pays: any[] = [];
+  if (m) {
+    const invIds = invs.map((i: any) => i.invoice_id);
+    const pq = sb.from('payments').select('id,amount_minor,currency,paid_at,method,reference,voided_at,void_reason,invoice_id,project_id,receiver:profiles!payments_received_by_fkey(full_name),invoices(invoice_number)').order('paid_at', { ascending: false }).order('created_at', { ascending: false });
+    const { data: pd } = await (invIds.length ? pq.or(`project_id.eq.${id},invoice_id.in.(${invIds.join(',')})`) : pq.eq('project_id', id));
+    pays = pd ?? [];
+  }
   const names = new Map(staff.map((s) => [s.value, s.label]));
   const memberIds = new Set((members.data ?? []).map((x: any) => x.profile_id));
   const pr: any = progR.data; const wp = pctOf(pr?.tasks_total ? pr.tasks_done : pr?.milestones_done ?? 0, pr?.tasks_total ? pr.tasks_total : pr?.milestones_total ?? 0);
+  const balance = Math.max(p.contracted_minor - Number(fin?.received_minor ?? 0), 0);
   const late = p.due_date && p.due_date < today && ['proposed', 'active', 'on_hold'].includes(p.status);
   const invByPlan = new Map(invs.filter((i) => i.plan_item_id).map((i) => [i.plan_item_id, i]));
   return (
@@ -63,6 +71,42 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       <div className="grid gap-5 xl:grid-cols-3">
         <div className="space-y-5 xl:col-span-2">
           {!m && <Card title="Overview"><p className="whitespace-pre-wrap text-sm">{p.description ?? 'No description.'}</p>{p.deliverables && <p className="mt-3 whitespace-pre-wrap text-sm"><b>Deliverables:</b> {p.deliverables}</p>}</Card>}
+          {m && (
+            <div id="payments"><Card title="Payments from the client" actions={fin && <PayBadge paid={fin.received_minor} agreed={p.contracted_minor} />}>
+              <div className="grid gap-4 text-sm sm:grid-cols-3">
+                <div><p className="text-mute">Agreed amount</p><p className="mt-0.5 text-xl font-semibold tabular-nums">{formatMoney(p.contracted_minor, p.currency)}</p></div>
+                <div><p className="text-mute">Paid so far</p><p className="mt-0.5 text-xl font-semibold tabular-nums text-ok">{formatMoney(fin?.received_minor ?? 0, p.currency)}</p></div>
+                <div><p className="text-mute">Balance left</p><p className={`mt-0.5 text-xl font-semibold tabular-nums ${balance > 0 ? 'text-mari-ink' : 'text-ok'}`}>{formatMoney(balance, p.currency)}</p></div>
+              </div>
+              <Progress value={pctOf(fin?.received_minor ?? 0, p.contracted_minor)} tone="ok" label="Paid" className="mt-3" />
+              {p.contracted_minor <= 0 ? <div className="mt-4"><Notice>Set the agreed amount first so payments can be tracked. <Link className="font-medium underline" href={`/projects/${id}/edit`}>Edit project</Link></Notice></div>
+                : p.status === 'cancelled' ? <div className="mt-4"><Notice>This project is cancelled, so new payments cannot be recorded.</Notice></div>
+                : balance <= 0 ? <div className="mt-4"><Notice tone="ok">Fully paid. Nothing left to collect.</Notice></div> : (
+                <div className="mt-5 border-t border-line pt-4"><h3 className="mb-3 text-sm font-semibold">Record a payment</h3>
+                  <ActionForm action={recordProjectPayment} idPrefix="pay" resetOnSuccess className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <input type="hidden" name="project_id" value={id} />
+                    <Field name="amount" label={`Amount received (${p.currency})`} inputMode="decimal" required hint={`Up to ${formatMoney(balance, p.currency)}`} />
+                    <Field name="paid_on" label="Date received" type="date" defaultValue={today} required />
+                    <Field name="method" label="How was it paid?" type="select" options={PAY_METHODS} defaultValue="cash" required />
+                    <Field name="received_by" label="Received by" type="select" options={staff} defaultValue={profile.id} required />
+                    <Field className="lg:col-span-2" name="reference" label="Receipt / transaction ID (optional)" />
+                    <Field className="lg:col-span-1" name="notes" label="Note (optional)" />
+                    <div className="flex items-end"><Submit confirm="Record this payment? It will count as money received.">Record payment</Submit></div>
+                  </ActionForm></div>)}
+              <div className="mt-5 border-t border-line pt-4"><h3 className="mb-2 text-sm font-semibold">Payment history</h3>
+                {!pays.length ? <p className="text-sm text-mute">No payments recorded yet.</p> : (
+                  <ul className="divide-y divide-line text-sm">{pays.map((x: any) => (
+                    <li key={x.id} className="py-2.5"><div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={x.voided_at ? 'text-mute line-through' : 'font-medium tabular-nums'}>{formatMoney(x.amount_minor, x.currency)} <span className="font-normal text-mute">· {label(PAY_METHODS, x.method)}</span></span>
+                      <span className="text-xs text-mute">{fmtDate(x.paid_at)} · received by {x.receiver?.full_name}{x.reference ? ` · ref ${x.reference}` : ''}</span></div>
+                      {x.voided_at ? <p className="text-xs text-bad">Voided: {x.void_reason}</p>
+                        : x.invoice_id ? <p className="text-xs text-mute">Paid against invoice <Link className="text-brand hover:underline" href={`/invoices/${x.invoice_id}`}>{x.invoices?.invoice_number}</Link></p>
+                        : <details className="mt-1"><summary className="cursor-pointer text-xs text-bad">Entered by mistake? Void this payment</summary>
+                            <ActionForm action={voidProjectPayment} idPrefix={`void-${x.id}`} className="mt-2 flex flex-wrap items-end gap-2"><input type="hidden" name="id" value={x.id} /><input type="hidden" name="project_id" value={id} />
+                              <Field name="reason" label="Reason" required /><Submit variant="danger" confirm="Void this payment? The paid total will go down by this amount.">Void payment</Submit></ActionForm></details>}
+                    </li>))}</ul>)}
+              </div>
+            </Card></div>)}
           <Card title={`Tasks (${tasks.data?.length ?? 0})`}>
             {!tasks.data?.length ? <Empty title="No tasks yet" /> : (
               <ul className="divide-y divide-line">{tasks.data.map((t: any) => (

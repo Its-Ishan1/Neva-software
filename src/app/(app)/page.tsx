@@ -65,18 +65,19 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sum = (k: string) => (finR.data ?? []).filter((x: any) => x.currency === cur).reduce((a: number, x: any) => a + Number(x[k]), 0);
   const contracted = projects.filter((p: any) => p.currency === cur && ['active', 'on_hold', 'completed'].includes(p.status)).reduce((a: number, p: any) => a + p.contracted_minor, 0);
   const pipeline = projects.filter((p: any) => p.currency === cur && ['lead', 'proposed'].includes(p.status)).reduce((a: number, p: any) => a + p.contracted_minor, 0);
-  const invoiced = sum('invoiced_minor'), received = sum('received_minor');
+  const invoiced = sum('invoiced_minor'), received = sum('received_minor'), invReceived = sum('invoice_received_minor');
   const recvPeriod = (recvR.data ?? []).filter((x: any) => x.currency === cur).reduce((a: number, x: any) => a + x.amount_minor, 0);
   const expPeriod = (expR.data ?? []).filter((x: any) => x.currency === cur).reduce((a: number, x: any) => a + x.amount_minor, 0);
   const profit = recvPeriod - expPeriod;
   const odList = (odR.data ?? []).filter((r: any) => r.currency === cur); const overdueMoney = odList.reduce((a: number, r: any) => a + r.balance_minor, 0);
-  const unpaid = Math.max(invoiced - received, 0), notYetDue = Math.max(unpaid - overdueMoney, 0), notInvoiced = Math.max(contracted - invoiced, 0);
+  const unpaid = Math.max(invoiced - invReceived, 0), notInvoiced = Math.max(contracted - received - unpaid, 0);
+  const stillToCollect = projects.filter((p: any) => p.currency === cur && ['active', 'on_hold', 'completed'].includes(p.status)).reduce((a: number, p: any) => a + Math.max(p.contracted_minor - Number(fin.get(p.id)?.received_minor ?? 0), 0), 0);
   const base = Math.max(contracted, invoiced, 1); const pct = (n: number) => `${Math.min(100, Math.round((n / base) * 100))}%`;
   // customer payments table
   const paidBy = new Map<string, number>((cmR.data ?? []).filter((x: any) => x.currency === cur).map((x: any) => [x.customer_id, Number(x.paid_minor)]));
   const rows = customers.map((c: any) => {
     const ps = projects.filter((p: any) => p.customer_id === c.id);
-    const agreed = ps.filter((p: any) => p.currency === cur && ['active', 'on_hold', 'completed'].includes(p.status)).reduce((a: number, p: any) => a + p.contracted_minor, 0);
+    const agreed = ps.filter((p: any) => p.currency === cur && p.status !== 'cancelled').reduce((a: number, p: any) => a + p.contracted_minor, 0);
     return { id: c.id, name: c.name, projects: ps.length, agreed, paid: paidBy.get(c.id) ?? 0 };
   }).filter((r: any) => r.agreed > 0 || r.paid > 0).sort((a: any, b: any) => b.paid - a.paid || b.agreed - a.agreed).slice(0, 6);
   const low = (lowR.data ?? []).filter((i: any) => Number(i.quantity) <= Number(i.reorder_level)); const fu = fuR.data ?? [];
@@ -105,7 +106,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Kpi icon="users" label="Customers" value={customers.length} sub={<>{newCust} new · {openLeads} open leads</>} href="/customers" />
         <Kpi icon="folder" label="Active projects" value={active.length} sub={`${completed.length} completed`} href="/projects?status=active" />
         <Kpi icon="check" label="Pending work" value={open.length} sub={overdueTasks.length ? <span className="font-medium text-bad">{overdueTasks.length} overdue</span> : 'None overdue'} tone={overdueTasks.length ? 'warn' : 'brand'} href="/tasks" />
-        <Kpi icon="receipt" label={`Money received · ${rangeText}`} value={formatMoney(recvPeriod, cur)} sub={`${formatMoney(notYetDue + overdueMoney, cur)} still to be paid`} tone="ok" href="/invoices" />
+        <Kpi icon="receipt" label={`Money received · ${rangeText}`} value={formatMoney(recvPeriod, cur)} sub={`${formatMoney(stillToCollect, cur)} still to collect`} tone="ok" href="/invoices" />
         {owner && <Kpi icon="trend" label={`Profit · ${rangeText}`} value={formatMoney(profit, cur)} sub={`Received minus ${formatMoney(expPeriod, cur)} expenses`} tone={profit < 0 ? 'bad' : 'ok'} href="/expenses" />}
       </section>
 
@@ -167,7 +168,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           {currencies.length > 1 && <nav aria-label="Currency" className="flex gap-1 text-sm">{currencies.map((c) => <Link key={c} href={`/?range=${range}&currency=${c}`} className={`rounded-md px-2.5 py-1 ${c === cur ? 'bg-side text-white' : 'hover:bg-white'}`}>{c}</Link>)}</nav>}</div>
         <div className="card p-4">
           <div className="grid gap-4 sm:grid-cols-3">
-            <div><p className="text-sm text-mute">Waiting to be paid</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoney(notYetDue, cur)}</p><p className="text-xs text-mute">Invoices not yet due</p></div>
+            <div><p className="text-sm text-mute">Still to collect from clients</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoney(stillToCollect, cur)}</p><p className="text-xs text-mute">Agreed amounts minus payments received</p></div>
             <div><p className="text-sm text-mute">Overdue</p><p className={`mt-1 text-xl font-semibold tabular-nums ${overdueMoney > 0 ? 'text-bad' : 'text-ok'}`}>{formatMoney(overdueMoney, cur)}</p><p className="text-xs text-mute">{overdueMoney > 0 ? 'Past the due date' : 'Nothing late'}</p></div>
             <div><p className="text-sm text-mute">Agreed project value</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoney(contracted, cur)}</p><p className="text-xs text-mute">Active, paused and finished projects</p></div>
           </div>
@@ -176,7 +177,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
               <div className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-2.5 w-2.5 rounded-full bg-ok" /><div><dt className="text-mute">Received</dt><dd className="font-medium tabular-nums">{formatMoney(received, cur)}</dd></div></div>
               <div className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-2.5 w-2.5 rounded-full bg-mari" /><div><dt className="text-mute">Invoiced, not paid</dt><dd className="font-medium tabular-nums">{formatMoney(unpaid, cur)}</dd></div></div>
-              <div className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-2.5 w-2.5 rounded-full bg-line ring-1 ring-mute/30" /><div><dt className="text-mute">Not invoiced yet</dt><dd className="font-medium tabular-nums">{formatMoney(notInvoiced, cur)}</dd></div></div></dl></>)}
+              <div className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-2.5 w-2.5 rounded-full bg-line ring-1 ring-mute/30" /><div><dt className="text-mute">Still to pay (not invoiced yet)</dt><dd className="font-medium tabular-nums">{formatMoney(notInvoiced, cur)}</dd></div></div></dl></>)}
           <details className="mt-4 border-t border-line pt-3"><summary className="cursor-pointer text-sm font-medium text-brand">More money details</summary>
             <dl className="mt-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
               {[['Advance payments received', formatMoney(sum('advance_received_minor'), cur)], ['Advance still unpaid', formatMoney(Math.max(sum('advance_invoiced_minor') - sum('advance_received_minor'), 0), cur)],

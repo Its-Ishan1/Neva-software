@@ -51,6 +51,9 @@ export const issueSchema = z.object({ invoice_id: uuid, issue_date: date, due_da
 export const paymentSchema = z.object({
   invoice_id: uuid, amount: money(true), method: oneOf(PAY_METHODS), reference: opt(120), paid_on: date, received_by: uuid, notes: opt(500),
 });
+export const projectPaymentSchema = z.object({
+  project_id: uuid, amount: money(true), method: oneOf(PAY_METHODS), reference: opt(120), paid_on: date, received_by: uuid, notes: opt(500),
+});
 export const expenseSchema = z.object({ project_id: optUuid, category: req(80), description: opt(300), amount: money(true), currency, spent_on: date });
 export const itemMasterSchema = z.object({
   name: req(200), sku: req(60), category: opt(80), unit: req(20), reorder_level: z.preprocess((v) => (v === '' ? '0' : v), z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Number like 5')),

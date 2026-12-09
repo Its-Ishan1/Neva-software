@@ -44,7 +44,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
               <td className="td w-40"><div className="flex items-center gap-2"><Progress value={v} tone={v === 100 ? 'ok' : 'brand'} label={`${r.name} work done`} /><span className="w-9 text-right text-xs tabular-nums text-mute">{v === null ? '—' : `${Math.round(v)}%`}</span></div></td>
               <td className="td whitespace-nowrap">{fmtDate(r.due_date)}</td>
               {m && <td className="td w-52"><PayBadge paid={rec.get(r.id) ?? 0} agreed={r.contracted_minor} />{r.contracted_minor > 0 && <p className="mt-1 text-xs tabular-nums text-mute">{formatMoney(rec.get(r.id) ?? 0, r.currency)} of {formatMoney(r.contracted_minor, r.currency)}</p>}</td>}
-              {m && <td className="td"><div className="flex gap-2"><Link href={`/projects/${r.id}/edit`} className="btn-ghost !px-3 !py-1.5">Edit</Link>
+              {m && <td className="td"><div className="flex gap-2">{!r.archived_at && r.status !== 'cancelled' && <Link href={`/projects/${r.id}#payments`} className="btn-primary !px-3 !py-1.5">Payment</Link>}<Link href={`/projects/${r.id}/edit`} className="btn-ghost !px-3 !py-1.5">Edit</Link>
                 <form action={setProjectArchived}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="archive" value={r.archived_at ? '0' : '1'} />
                   <Submit variant={r.archived_at ? 'ghost' : 'danger'} className="!px-3 !py-1.5" confirm={r.archived_at ? `Restore ${r.name}?` : `Delete ${r.name}?\n\nIt moves to "Deleted" and you can restore it later. Invoices, payments and history are kept.`}>{r.archived_at ? 'Restore' : 'Delete'}</Submit></form></div></td>}
             </tr>); })}

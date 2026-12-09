@@ -160,5 +160,28 @@ select expect_count(:mgr::uuid,   'select * from customer_money', 2, 'manager se
 insert into results select (select tasks_total=1 and tasks_done=0 from project_progress where project_id='b0000000-0000-0000-0000-000000000001'), 'progress counts tasks';
 insert into results select (select paid_minor = (select total_minor from invoices where id='d0000000-0000-0000-0000-000000000001') - 0 from customer_money where customer_id='c0000000-0000-0000-0000-000000000001'), 'customer_money paid = paid invoice total (voided payment excluded)';
 
+
+-- ===== 0004: direct (project) payments =====
+insert into projects(id,customer_id,name,status,contracted_minor,currency) values
+ ('b0000000-0000-0000-0000-0000000000c1','c0000000-0000-0000-0000-000000000002','Direct pay job','active',3000000,'NPR'),
+ ('b0000000-0000-0000-0000-0000000000c2','c0000000-0000-0000-0000-000000000002','No price yet','lead',0,'NPR'),
+ ('b0000000-0000-0000-0000-0000000000c3','c0000000-0000-0000-0000-000000000002','Dropped job','cancelled',1000000,'NPR');
+select expect_ok  (:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',500000,'NPR','cash',auth.uid())$$, 'manager records a client payment of 5,000 on a 30,000 project (no invoice)');
+select expect_fail(:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',3000000,'NPR','cash',auth.uid())$$, 'payment above the remaining balance is rejected');
+select expect_fail(:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',100,'USD','cash',auth.uid())$$, 'direct payment currency must match the project');
+select expect_fail(:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c2',100,'NPR','cash',auth.uid())$$, 'cannot record a payment on a project with no agreed amount');
+select expect_fail(:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c3',100,'NPR','cash',auth.uid())$$, 'cannot record a payment on a cancelled project');
+select expect_fail(:s1::uuid,  $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',100,'NPR','cash',auth.uid())$$, 'staff cannot record payments');
+select expect_fail(:mgr::uuid, $$insert into payments(amount_minor,currency,method,received_by) values (100,'NPR','cash',auth.uid())$$, 'a payment must belong to a project or an invoice');
+select expect_ok  (:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',2500000,'NPR','bank_transfer',auth.uid())$$, 'second payment pays the project in full');
+insert into results select (select received_minor = 3000000 and direct_received_minor = 3000000 from project_financials where project_id='b0000000-0000-0000-0000-0000000000c1'), 'project received = sum of direct payments (fully paid)';
+insert into results select (select paid_minor = 3000000 from customer_money where customer_id='c0000000-0000-0000-0000-000000000002' and currency='NPR'), 'customer_money includes direct payments';
+select expect_fail(:mgr::uuid, $$insert into payments(project_id,amount_minor,currency,method,received_by) values ('b0000000-0000-0000-0000-0000000000c1',1,'NPR','cash',auth.uid())$$, 'cannot pay more once fully paid');
+select expect_ok  (:mgr::uuid, $$update payments set voided_at=now(), void_reason='typed wrong amount' where project_id='b0000000-0000-0000-0000-0000000000c1' and amount_minor=2500000$$, 'void a direct payment with a reason');
+insert into results select (select received_minor = 500000 from project_financials where project_id='b0000000-0000-0000-0000-0000000000c1'), 'voided direct payment no longer counts as received';
+select expect_fail(:mgr::uuid, $$update payments set amount_minor=1 where project_id='b0000000-0000-0000-0000-0000000000c1' and amount_minor=500000$$, 'direct payment amount cannot be edited');
+insert into results select (select count(*)>=1 from audit_events where table_name='payments' and project_id='b0000000-0000-0000-0000-0000000000c1'), 'direct payments are audited against the project';
+insert into results select (select received_minor = (select paid_minor from invoice_balances where invoice_id='d0000000-0000-0000-0000-000000000001') from project_financials where project_id='b0000000-0000-0000-0000-000000000001'), 'invoice payments still count in project received';
+
 select label, ok from results where not ok;
 select count(*) filter (where ok) as passed, count(*) filter (where not ok) as failed from results;
